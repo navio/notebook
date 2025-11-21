@@ -2,6 +2,7 @@ import { createRootRoute, Outlet, useNavigate } from "@tanstack/react-router";
 import { useState, useEffect } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Sidebar } from "../components/Sidebar";
+import { Modal } from "../components/Modal";
 import { listFiles, createFile, renameFile, deleteFile } from "../lib/api";
 import { AppContext } from "../context/AppContext";
 import { join, documentDir } from "@tauri-apps/api/path";
@@ -15,6 +16,11 @@ function RootComponent() {
     const [files, setFiles] = useState<string[]>([]);
     const [selectedFile, setSelectedFile] = useState<string | null>(null);
     const navigate = useNavigate();
+
+    // Modal State
+    const [activeModal, setActiveModal] = useState<"create" | "rename" | "delete" | null>(null);
+    const [modalInput, setModalInput] = useState("");
+    const [targetFile, setTargetFile] = useState<string | null>(null);
 
     useEffect(() => {
         const init = async () => {
@@ -61,65 +67,71 @@ function RootComponent() {
         navigate({ to: "/note/$noteId", params: { noteId: file } });
     };
 
-    const handleCreateNote = async () => {
-        console.log("handleCreateNote called");
-        if (!currentDir) {
-            console.warn("No currentDir");
-            return;
-        }
+    // Modal Handlers
+    const openCreateModal = () => {
+        setModalInput("");
+        setActiveModal("create");
+    };
 
-        const filename = window.prompt("Enter note name:", "Untitled.md");
-        console.log("Prompt result:", filename);
-        if (!filename) return;
+    const openRenameModal = (filename: string) => {
+        setTargetFile(filename);
+        setModalInput(filename);
+        setActiveModal("rename");
+    };
 
-        // Ensure .md extension
-        const finalName = filename.endsWith(".md") ? filename : `${filename}.md`;
+    const openDeleteModal = (filename: string) => {
+        setTargetFile(filename);
+        setActiveModal("delete");
+    };
 
+    const closeModal = () => {
+        setActiveModal(null);
+        setModalInput("");
+        setTargetFile(null);
+    };
+
+    const handleCreateSubmit = async () => {
+        if (!currentDir || !modalInput) return;
+        const finalName = modalInput.endsWith(".md") ? modalInput : `${modalInput}.md`;
         try {
             await createFile(currentDir, finalName);
             await loadFiles(currentDir);
             handleSelectFile(finalName);
+            closeModal();
         } catch (err) {
             console.error("Failed to create file:", err);
             alert(`Failed to create file: ${err}`);
         }
     };
 
-    const handleRenameNote = async (filename: string) => {
-        console.log("handleRenameNote called for:", filename);
-        if (!currentDir) return;
-        const newName = window.prompt("Enter new name:", filename);
-        console.log("Rename prompt result:", newName);
-        if (!newName || newName === filename) return;
-
-        const finalName = newName.endsWith(".md") ? newName : `${newName}.md`;
-
+    const handleRenameSubmit = async () => {
+        if (!currentDir || !targetFile || !modalInput) return;
+        const finalName = modalInput.endsWith(".md") ? modalInput : `${modalInput}.md`;
         try {
-            const oldPath = await join(currentDir, filename);
+            const oldPath = await join(currentDir, targetFile);
             await renameFile(oldPath, finalName);
             await loadFiles(currentDir);
-            if (selectedFile === filename) {
+            if (selectedFile === targetFile) {
                 handleSelectFile(finalName);
             }
+            closeModal();
         } catch (err) {
             console.error("Failed to rename file:", err);
             alert(`Failed to rename file: ${err}`);
         }
     };
 
-    const handleDeleteNote = async (filename: string) => {
-        console.log("handleDeleteNote called for:", filename);
-        if (!currentDir) return;
-        if (!window.confirm(`Are you sure you want to delete ${filename}?`)) return;
-
+    const handleDeleteSubmit = async () => {
+        if (!currentDir || !targetFile) return;
         try {
-            const path = await join(currentDir, filename);
+            const path = await join(currentDir, targetFile);
             await deleteFile(path);
             await loadFiles(currentDir);
-            if (selectedFile === filename) {
+            if (selectedFile === targetFile) {
                 setSelectedFile(null);
                 navigate({ to: "/" });
             }
+            closeModal();
         } catch (err) {
             console.error("Failed to delete file:", err);
             alert(`Failed to delete file: ${err}`);
@@ -133,16 +145,78 @@ function RootComponent() {
                     files={files}
                     selectedFile={selectedFile}
                     onSelect={handleSelectFile}
-                    onCreate={handleCreateNote}
+                    onCreate={openCreateModal}
                     onOpenFolder={handleOpenFolder}
-                    onRename={handleRenameNote}
-                    onDelete={handleDeleteNote}
+                    onRename={openRenameModal}
+                    onDelete={openDeleteModal}
                     currentDir={currentDir}
                 />
                 <div className="flex-1 flex flex-col overflow-hidden">
                     <Outlet />
                 </div>
             </div>
+
+            {/* Create Modal */}
+            <Modal
+                isOpen={activeModal === "create"}
+                onClose={closeModal}
+                title="Create New Note"
+                footer={
+                    <>
+                        <button onClick={closeModal} className="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-md">Cancel</button>
+                        <button onClick={handleCreateSubmit} className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700">Create</button>
+                    </>
+                }
+            >
+                <input
+                    type="text"
+                    value={modalInput}
+                    onChange={(e) => setModalInput(e.target.value)}
+                    placeholder="Note name (e.g. My Note)"
+                    className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    autoFocus
+                    onKeyDown={(e) => e.key === "Enter" && handleCreateSubmit()}
+                />
+            </Modal>
+
+            {/* Rename Modal */}
+            <Modal
+                isOpen={activeModal === "rename"}
+                onClose={closeModal}
+                title="Rename Note"
+                footer={
+                    <>
+                        <button onClick={closeModal} className="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-md">Cancel</button>
+                        <button onClick={handleRenameSubmit} className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700">Rename</button>
+                    </>
+                }
+            >
+                <input
+                    type="text"
+                    value={modalInput}
+                    onChange={(e) => setModalInput(e.target.value)}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    autoFocus
+                    onKeyDown={(e) => e.key === "Enter" && handleRenameSubmit()}
+                />
+            </Modal>
+
+            {/* Delete Modal */}
+            <Modal
+                isOpen={activeModal === "delete"}
+                onClose={closeModal}
+                title="Delete Note"
+                footer={
+                    <>
+                        <button onClick={closeModal} className="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-md">Cancel</button>
+                        <button onClick={handleDeleteSubmit} className="px-4 py-2 bg-red-600 text-white rounded-md hover:bg-red-700">Delete</button>
+                    </>
+                }
+            >
+                <p className="text-gray-600">
+                    Are you sure you want to delete <strong>{targetFile}</strong>? This action cannot be undone.
+                </p>
+            </Modal>
         </AppContext.Provider>
     );
 }
